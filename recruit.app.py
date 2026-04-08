@@ -335,6 +335,195 @@ if uploaded_file is not None:
             else:
                 st.info("プロセス終了理由のカラムがありません。")
             
+            st.markdown("---")
+
+            # (6) 年齢分布・性別分析
+            st.header("👥 応募者属性分析")
+
+            col1, col2 = st.columns(2)
+
+            with col1:
+                if '年齢' in df_filtered.columns and df_filtered['年齢'].notna().any():
+                    fig_age = px.histogram(
+                        df_filtered,
+                        x='年齢',
+                        nbins=20,
+                        title="年齢分布",
+                        color_discrete_sequence=['#4C78A8'],
+                        labels={'年齢': '年齢', 'count': '人数'}
+                    )
+                    fig_age.update_layout(
+                        height=400,
+                        bargap=0.1,
+                        xaxis_title="年齢",
+                        yaxis_title="人数"
+                    )
+                    st.plotly_chart(fig_age, use_container_width=True)
+                else:
+                    st.info("年齢データがありません（生年月日列が必要です）。")
+
+            with col2:
+                if '性別' in df_filtered.columns:
+                    gender_counts = df_filtered['性別'].value_counts().reset_index()
+                    gender_counts.columns = ['性別', '応募数']
+
+                    fig_gender = px.bar(
+                        gender_counts,
+                        x='性別',
+                        y='応募数',
+                        title="性別別応募数",
+                        color='性別',
+                        color_discrete_sequence=px.colors.qualitative.Set2
+                    )
+                    fig_gender.update_layout(height=400, showlegend=False)
+                    st.plotly_chart(fig_gender, use_container_width=True)
+                else:
+                    st.info("性別データがありません。")
+
+            # 性別×書類通過率
+            if '性別' in df_filtered.columns and '1次書類選考総合評価グレード' in df_filtered.columns:
+                gender_perf = df_filtered.groupby('性別').agg(
+                    応募数=('応募ID', 'count'),
+                    書類通過数=('1次書類選考総合評価グレード', lambda x: x.notna().sum())
+                ).reset_index()
+                gender_perf['書類通過率(%)'] = (
+                    gender_perf['書類通過数'] / gender_perf['応募数'] * 100
+                ).round(1)
+
+                fig_gender_rate = px.bar(
+                    gender_perf,
+                    x='性別',
+                    y='書類通過率(%)',
+                    title="性別別 書類通過率",
+                    color='性別',
+                    text='書類通過率(%)',
+                    color_discrete_sequence=px.colors.qualitative.Set2
+                )
+                fig_gender_rate.update_traces(texttemplate='%{text}%', textposition='outside')
+                fig_gender_rate.update_layout(height=350, showlegend=False)
+                st.plotly_chart(fig_gender_rate, use_container_width=True)
+
+            st.markdown("---")
+
+            # (7) 選考ステータス内訳
+            st.header("📊 選考ステータス内訳")
+
+            if '選考ステータス' in df_filtered.columns:
+                status_counts = df_filtered['選考ステータス'].value_counts().reset_index()
+                status_counts.columns = ['ステータス', '件数']
+
+                col1, col2 = st.columns(2)
+
+                with col1:
+                    fig_status_pie = px.pie(
+                        status_counts,
+                        values='件数',
+                        names='ステータス',
+                        title="選考ステータスの内訳",
+                        color_discrete_sequence=px.colors.qualitative.Pastel
+                    )
+                    fig_status_pie.update_layout(height=400)
+                    st.plotly_chart(fig_status_pie, use_container_width=True)
+
+                with col2:
+                    fig_status_bar = px.bar(
+                        status_counts,
+                        x='件数',
+                        y='ステータス',
+                        orientation='h',
+                        title="選考ステータス別件数",
+                        color='件数',
+                        color_continuous_scale='Blues',
+                        text='件数'
+                    )
+                    fig_status_bar.update_traces(textposition='outside')
+                    fig_status_bar.update_layout(
+                        height=400,
+                        yaxis={'categoryorder': 'total ascending'}
+                    )
+                    st.plotly_chart(fig_status_bar, use_container_width=True)
+
+            st.markdown("---")
+
+            # (8) 採用リードタイム分析
+            st.header("⏱️ 採用リードタイム分析")
+
+            if '応募日' in df_filtered.columns and '選考ステータス' in df_filtered.columns:
+                # オファー承諾者のリードタイム（応募日からオファー承諾までの日数を推定）
+                # ここではオファー承諾者の応募日分布から代替的に算出
+                df_offer = df_filtered[df_filtered['選考ステータス'] == 'オファー承諾'].copy()
+
+                if len(df_offer) > 0 and df_offer['応募日'].notna().any():
+                    # 選考ステップ別の人数分布（現在どのステップに何人いるか）
+                    if '選考ステップ' in df_filtered.columns:
+                        step_counts = df_filtered['選考ステップ'].value_counts().reset_index()
+                        step_counts.columns = ['選考ステップ', '人数']
+
+                        fig_steps = px.bar(
+                            step_counts,
+                            x='人数',
+                            y='選考ステップ',
+                            orientation='h',
+                            title="選考ステップ別 候補者数",
+                            color='人数',
+                            color_continuous_scale='Teal',
+                            text='人数'
+                        )
+                        fig_steps.update_traces(textposition='outside')
+                        fig_steps.update_layout(
+                            height=max(300, len(step_counts) * 40),
+                            yaxis={'categoryorder': 'total ascending'}
+                        )
+                        st.plotly_chart(fig_steps, use_container_width=True)
+
+                    # 月別オファー承諾数の累積推移
+                    df_offer_sorted = df_offer.sort_values('応募日')
+                    df_offer_sorted['累積オファー承諾数'] = range(1, len(df_offer_sorted) + 1)
+                    df_offer_sorted['応募日_str'] = df_offer_sorted['応募日'].dt.strftime('%Y-%m-%d')
+
+                    fig_cumulative = go.Figure()
+                    fig_cumulative.add_trace(go.Scatter(
+                        x=df_offer_sorted['応募日'],
+                        y=df_offer_sorted['累積オファー承諾数'],
+                        mode='lines+markers',
+                        name='累積オファー承諾数',
+                        line=dict(width=2, color='green'),
+                        marker=dict(size=6)
+                    ))
+                    fig_cumulative.update_layout(
+                        title="累積オファー承諾数の推移",
+                        xaxis_title="応募日",
+                        yaxis_title="累積オファー承諾数",
+                        height=350
+                    )
+                    st.plotly_chart(fig_cumulative, use_container_width=True)
+
+                    # KPI: 求人タイトル別オファー承諾数
+                    if '求人タイトル' in df_offer.columns:
+                        offer_by_job = df_offer['求人タイトル'].value_counts().reset_index()
+                        offer_by_job.columns = ['求人タイトル', 'オファー承諾数']
+
+                        fig_offer_job = px.bar(
+                            offer_by_job,
+                            x='オファー承諾数',
+                            y='求人タイトル',
+                            orientation='h',
+                            title="求人タイトル別 オファー承諾数",
+                            color='オファー承諾数',
+                            color_continuous_scale='Greens',
+                            text='オファー承諾数'
+                        )
+                        fig_offer_job.update_traces(textposition='outside')
+                        fig_offer_job.update_layout(
+                            height=max(300, len(offer_by_job) * 40),
+                            yaxis={'categoryorder': 'total ascending'}
+                        )
+                        st.plotly_chart(fig_offer_job, use_container_width=True)
+                else:
+                    st.info("オファー承諾のデータがありません。")
+            else:
+                st.info("応募日または選考ステータスのデータがありません。")
+
             # データテーブル表示（オプション）
             with st.expander("📋 フィルタ後のデータを表示"):
                 st.dataframe(df_filtered, height=300)
